@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+runs/
+results/
+datasets/
+*.pt
+*.onnx
+*.tflite
+*.engine
+*.zip

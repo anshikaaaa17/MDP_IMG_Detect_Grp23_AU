@@ -1,0 +1,825 @@
+# NTU MDP Week 3 - YOLO Object Detection Implementation Guide
+## Symbol Detection for Robot Navigation
+
+---
+
+## Project Overview
+**Objective**: Implement YOLO object detection for identifying symbols (letters, numbers, arrows) in robot navigation
+**Timeline**: Week 3 submission
+**Expected Output**: Working YOLO model with mAP50 > 0.7
+**Dataset**: Official NTU MDP Roboflow dataset with COCO/YOLO format
+
+---
+
+## Environment Setup
+
+### 1. Create Project Structure
+```bash
+# Navigate to desired location
+cd C:\Users\User
+
+# Create project folder
+mkdir MDP_IMG_Detect_Grp23_AU
+cd MDP_IMG_Detect_Grp23_AU
+
+# Create subfolders
+mkdir datasets models runs results scripts
+```
+
+### 2. Install YOLO Dependencies
+```bash
+# Activate your environment
+ntu_mdp_img_rec_grp23\Scripts\activate
+
+# Install ultralytics (includes YOLOv8)
+pip install ultralytics
+
+# Install additional requirements
+pip install opencv-python pillow matplotlib pandas seaborn
+pip install roboflow
+
+# Verify installation
+python -c "from ultralytics import YOLO; print('YOLO installed successfully')"
+```
+
+---
+
+## Dataset Acquisition and Setup
+
+### 3. Download from Roboflow
+Based on your dataset link: https://universe.roboflow.com/mdp-ntu-2024/sc2079-mdp-2024-xhpys
+
+**Manual Download:**
+1. Visit the Roboflow link
+2. Click "Download Dataset"
+3. Select format: **"YOLOv8"** or **"YOLOv5 PyTorch"**
+4. Download ZIP file
+
+**Python API Download:**
+```python
+# download_dataset.py
+from roboflow import Roboflow
+
+def download_ntu_dataset():
+    """Download NTU MDP dataset using Roboflow API"""
+    
+    # Initialize Roboflow (create free account first)
+    rf = Roboflow(api_key="YOUR_API_KEY")  # Get from roboflow.com/settings
+    
+    # Download the specific NTU MDP dataset
+    project = rf.workspace("mdp-ntu-2024").project("sc2079-mdp-2024-xhpys")
+    dataset = project.version(1).download("yolov8")
+    
+    print(f"Dataset downloaded to: {dataset.location}")
+    return dataset.location
+
+if __name__ == "__main__":
+    download_ntu_dataset()
+```
+
+### 4. Organize Dataset Structure
+After downloading, your dataset should look like:
+```
+datasets/
+├── SC2079-MDP-2024/
+│   ├── train/
+│   │   ├── images/
+│   │   └── labels/
+│   ├── valid/
+│   │   ├── images/
+│   │   └── labels/
+│   ├── test/
+│   │   ├── images/
+│   │   └── labels/
+│   └── data.yaml
+```
+
+---
+
+## YOLO Model Implementation
+
+### 5. Create Training Script
+Create `scripts/train_yolo.py`:
+
+```python
+import os
+from ultralytics import YOLO
+import yaml
+from pathlib import Path
+
+def setup_yolo_training(dataset_path, model_size='n'):
+    """
+    Setup YOLO training for NTU MDP symbols
+    
+    Args:
+        dataset_path: Path to dataset folder containing data.yaml
+        model_size: 'n' (nano), 's' (small), 'm' (medium), 'l' (large), 'x' (xlarge)
+    """
+    
+    print("Setting up YOLO training for NTU MDP symbols...")
+    
+    # Verify dataset structure
+    data_yaml_path = os.path.join(dataset_path, 'data.yaml')
+    if not os.path.exists(data_yaml_path):
+        raise FileNotFoundError(f"data.yaml not found at {data_yaml_path}")
+    
+    # Load and inspect dataset info
+    with open(data_yaml_path, 'r') as f:
+        data_config = yaml.safe_load(f)
+    
+    print(f"Dataset classes: {data_config.get('names', 'Unknown')}")
+    print(f"Number of classes: {data_config.get('nc', 'Unknown')}")
+    
+    # Initialize YOLO model
+    model_name = f'yolov8{model_size}.pt'
+    model = YOLO(model_name)
+    
+    print(f"Loaded {model_name} for training")
+    
+    return model, data_yaml_path
+
+def train_yolo_model(model, data_yaml_path, epochs=100, img_size=640, batch_size=16):
+    """Train YOLO model on NTU MDP dataset"""
+    
+    print("Starting YOLO training...")
+    
+    # Training parameters
+    results = model.train(
+        data=data_yaml_path,
+        epochs=epochs,
+        imgsz=img_size,
+        batch=batch_size,
+        name='ntu_mdp_yolo',
+        patience=10,  # Early stopping
+        save=True,
+        plots=True,
+        device='cpu',  # Change to 'cuda' if GPU available
+    )
+    
+    print("Training completed!")
+    print(f"Model saved to: {results.save_dir}")
+    
+    return results
+
+def validate_model(model, data_yaml_path):
+    """Validate trained model"""
+    
+    print("Validating model...")
+    
+    metrics = model.val(
+        data=data_yaml_path,
+        plots=True,
+        save_json=True
+    )
+    
+    # Print key metrics
+    print(f"mAP50: {metrics.box.map50:.3f}")
+    print(f"mAP50-95: {metrics.box.map:.3f}")
+    print(f"Precision: {metrics.box.mp:.3f}")
+    print(f"Recall: {metrics.box.mr:.3f}")
+    
+    return metrics
+
+if __name__ == "__main__":
+    # Configuration
+    DATASET_PATH = "datasets/SC2079-MDP-2024"  # Update with your path
+    MODEL_SIZE = 'n'  # Start with nano for faster training
+    EPOCHS = 100
+    IMG_SIZE = 640
+    BATCH_SIZE = 16
+    
+    try:
+        # Setup training
+        model, data_yaml_path = setup_yolo_training(DATASET_PATH, MODEL_SIZE)
+        
+        # Train model
+        results = train_yolo_model(
+            model, data_yaml_path, 
+            epochs=EPOCHS, 
+            img_size=IMG_SIZE, 
+            batch_size=BATCH_SIZE
+        )
+        
+        # Validate model
+        metrics = validate_model(model, data_yaml_path)
+        
+        print("Training pipeline completed successfully!")
+        
+    except Exception as e:
+        print(f"Error during training: {e}")
+```
+
+### 6. Create Inference Script
+Create `scripts/inference.py`:
+
+```python
+import cv2
+import numpy as np
+from ultralytics import YOLO
+import matplotlib.pyplot as plt
+from pathlib import Path
+
+def load_trained_model(model_path):
+    """Load your trained YOLO model"""
+    
+    model = YOLO(model_path)
+    print(f"Loaded model from {model_path}")
+    
+    # Print model info
+    print(f"Model classes: {model.names}")
+    
+    return model
+
+def detect_symbols(model, image_path, conf_threshold=0.25):
+    """Detect symbols in a single image"""
+    
+    # Run inference
+    results = model(image_path, conf=conf_threshold)
+    
+    # Extract predictions
+    boxes = results[0].boxes
+    
+    if boxes is not None:
+        # Get bounding boxes, scores, and class IDs
+        xyxy = boxes.xyxy.cpu().numpy()  # Box coordinates
+        conf = boxes.conf.cpu().numpy()  # Confidence scores
+        cls = boxes.cls.cpu().numpy()    # Class IDs
+        
+        print(f"Found {len(boxes)} detections:")
+        for i, (box, score, class_id) in enumerate(zip(xyxy, conf, cls)):
+            class_name = model.names[int(class_id)]
+            print(f"  {i+1}: {class_name} (confidence: {score:.2f})")
+        
+        return xyxy, conf, cls
+    else:
+        print("No detections found")
+        return None, None, None
+
+def visualize_detections(image_path, model, save_path=None):
+    """Visualize detections on image"""
+    
+    # Load image
+    image = cv2.imread(str(image_path))
+    image_rgb = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
+    
+    # Run inference
+    results = model(image_path)
+    
+    # Plot results
+    annotated_img = results[0].plot()
+    
+    # Convert BGR to RGB for matplotlib
+    annotated_img = cv2.cvtColor(annotated_img, cv2.COLOR_BGR2RGB)
+    
+    # Display
+    plt.figure(figsize=(12, 8))
+    plt.imshow(annotated_img)
+    plt.axis('off')
+    plt.title('YOLO Symbol Detection Results')
+    
+    if save_path:
+        plt.savefig(save_path, dpi=300, bbox_inches='tight')
+    
+    plt.show()
+
+def batch_inference(model, image_folder, output_folder):
+    """Run inference on multiple images"""
+    
+    image_folder = Path(image_folder)
+    output_folder = Path(output_folder)
+    output_folder.mkdir(exist_ok=True)
+    
+    # Supported image formats
+    image_extensions = ['.jpg', '.jpeg', '.png', '.bmp', '.tiff']
+    
+    # Find all images
+    image_files = []
+    for ext in image_extensions:
+        image_files.extend(image_folder.glob(f'*{ext}'))
+        image_files.extend(image_folder.glob(f'*{ext.upper()}'))
+    
+    print(f"Found {len(image_files)} images to process")
+    
+    results_summary = []
+    
+    for img_path in image_files:
+        print(f"Processing: {img_path.name}")
+        
+        # Run detection
+        xyxy, conf, cls = detect_symbols(model, str(img_path))
+        
+        # Save result
+        if xyxy is not None:
+            output_path = output_folder / f"result_{img_path.name}"
+            visualize_detections(img_path, model, output_path)
+            
+            results_summary.append({
+                'image': img_path.name,
+                'detections': len(xyxy),
+                'classes': [model.names[int(c)] for c in cls],
+                'confidences': conf.tolist()
+            })
+        else:
+            results_summary.append({
+                'image': img_path.name,
+                'detections': 0,
+                'classes': [],
+                'confidences': []
+            })
+    
+    return results_summary
+
+if __name__ == "__main__":
+    # Configuration
+    MODEL_PATH = "runs/detect/ntu_mdp_yolo/weights/best.pt"  # Update with your trained model path
+    TEST_IMAGE = "path/to/test/image.jpg"  # Update with test image path
+    
+    # Load trained model
+    model = load_trained_model(MODEL_PATH)
+    
+    # Single image inference
+    print("Running single image detection...")
+    detect_symbols(model, TEST_IMAGE)
+    visualize_detections(TEST_IMAGE, model)
+    
+    # Batch inference (optional)
+    # results = batch_inference(model, "datasets/SC2079-MDP-2024/test/images", "results/predictions")
+```
+
+---
+
+## Evaluation and Results
+
+### 7. Create Evaluation Script
+Create `scripts/evaluate.py`:
+
+```python
+import json
+import matplotlib.pyplot as plt
+import seaborn as sns
+import pandas as pd
+from ultralytics import YOLO
+import numpy as np
+
+def comprehensive_evaluation(model_path, data_yaml_path):
+    """Comprehensive evaluation of trained YOLO model"""
+    
+    model = YOLO(model_path)
+    
+    print("Running comprehensive evaluation...")
+    
+    # Validation metrics
+    metrics = model.val(
+        data=data_yaml_path,
+        plots=True,
+        save_json=True,
+        verbose=True
+    )
+    
+    # Extract key metrics
+    results = {
+        'mAP50': float(metrics.box.map50),
+        'mAP50-95': float(metrics.box.map),
+        'Precision': float(metrics.box.mp),
+        'Recall': float(metrics.box.mr),
+        'F1-Score': float(2 * metrics.box.mp * metrics.box.mr / (metrics.box.mp + metrics.box.mr))
+    }
+    
+    # Per-class metrics
+    class_names = model.names
+    maps_per_class = metrics.box.maps  # mAP per class
+    
+    print("\n=== Overall Metrics ===")
+    for metric, value in results.items():
+        print(f"{metric}: {value:.3f}")
+    
+    print("\n=== Per-Class mAP ===")
+    for i, (class_id, class_name) in enumerate(class_names.items()):
+        if i < len(maps_per_class):
+            print(f"{class_name}: {maps_per_class[i]:.3f}")
+    
+    return results, metrics
+
+def plot_training_results(runs_dir="runs/detect/ntu_mdp_yolo"):
+    """Plot training curves from results.csv"""
+    
+    import os
+    results_csv = os.path.join(runs_dir, "results.csv")
+    
+    if not os.path.exists(results_csv):
+        print(f"Results file not found: {results_csv}")
+        return
+    
+    # Load training results
+    df = pd.read_csv(results_csv)
+    df.columns = df.columns.str.strip()  # Remove whitespace from column names
+    
+    # Create subplots
+    fig, axes = plt.subplots(2, 2, figsize=(15, 10))
+    
+    # Plot 1: Loss curves
+    axes[0, 0].plot(df['epoch'], df['train/box_loss'], label='Train Box Loss', color='blue')
+    axes[0, 0].plot(df['epoch'], df['val/box_loss'], label='Val Box Loss', color='red')
+    axes[0, 0].set_title('Box Loss')
+    axes[0, 0].set_xlabel('Epoch')
+    axes[0, 0].set_ylabel('Loss')
+    axes[0, 0].legend()
+    axes[0, 0].grid(True)
+    
+    # Plot 2: mAP curves
+    axes[0, 1].plot(df['epoch'], df['metrics/mAP50(B)'], label='mAP50', color='green')
+    axes[0, 1].plot(df['epoch'], df['metrics/mAP50-95(B)'], label='mAP50-95', color='orange')
+    axes[0, 1].set_title('mAP Metrics')
+    axes[0, 1].set_xlabel('Epoch')
+    axes[0, 1].set_ylabel('mAP')
+    axes[0, 1].legend()
+    axes[0, 1].grid(True)
+    
+    # Plot 3: Precision and Recall
+    axes[1, 0].plot(df['epoch'], df['metrics/precision(B)'], label='Precision', color='purple')
+    axes[1, 0].plot(df['epoch'], df['metrics/recall(B)'], label='Recall', color='brown')
+    axes[1, 0].set_title('Precision & Recall')
+    axes[1, 0].set_xlabel('Epoch')
+    axes[1, 0].set_ylabel('Score')
+    axes[1, 0].legend()
+    axes[1, 0].grid(True)
+    
+    # Plot 4: Learning Rate
+    axes[1, 1].plot(df['epoch'], df['lr/pg0'], label='Learning Rate', color='red')
+    axes[1, 1].set_title('Learning Rate Schedule')
+    axes[1, 1].set_xlabel('Epoch')
+    axes[1, 1].set_ylabel('Learning Rate')
+    axes[1, 1].legend()
+    axes[1, 1].grid(True)
+    
+    plt.tight_layout()
+    plt.savefig('results/training_curves.png', dpi=300, bbox_inches='tight')
+    plt.show()
+
+if __name__ == "__main__":
+    # Configuration
+    MODEL_PATH = "runs/detect/ntu_mdp_yolo/weights/best.pt"
+    DATA_YAML = "datasets/SC2079-MDP-2024/data.yaml"
+    
+    # Run evaluation
+    results, metrics = comprehensive_evaluation(MODEL_PATH, DATA_YAML)
+    
+    # Plot training curves
+    plot_training_results()
+    
+    print("\nEvaluation complete!")
+```
+
+---
+
+## Main Execution
+
+### 8. Dataset Download (Updated Instructions)
+
+Since roboflow package has dependency conflicts, use manual download:
+
+**Manual Download Process:**
+1. Go to: https://universe.roboflow.com/mdp-ntu-2024/sc2079-mdp-2024-xhpys
+2. Click "Download Dataset"
+3. Select **"YOLOv8"** format (essential for compatibility)
+4. Download ZIP file to Downloads folder
+5. Extract to `datasets/SC2079-MDP-2024/`
+
+**Verify Dataset Structure:**
+```bash
+dir datasets\SC2079-MDP-2024
+# Should contain: train/, valid/, test/, data.yaml
+```
+
+**Alternative: Quick Test with Sample Dataset**
+If manual download fails, test with built-in COCO dataset:
+```python
+# test_with_coco.py
+from ultralytics import YOLO
+
+# Use COCO8 for testing (downloads automatically)
+model = YOLO('yolov8n.pt')
+results = model.train(data='coco8.yaml', epochs=3, imgsz=640)
+print("Test training completed successfully")
+```
+
+### 9. Create Complete Training Pipeline
+Create `main.py` with comprehensive error handling and progress tracking:
+
+```python
+#!/usr/bin/env python3
+"""
+NTU MDP Week 3 - YOLO Object Detection v2.5
+Complete training pipeline with error handling and validation
+"""
+
+import os
+import sys
+import yaml
+from pathlib import Path
+from ultralytics import YOLO
+import matplotlib.pyplot as plt
+
+def validate_environment():
+    """Validate that all required packages are available"""
+    try:
+        from ultralytics import YOLO
+        import torch
+        print("Environment validation passed")
+        print(f"PyTorch version: {torch.__version__}")
+        print(f"CUDA available: {torch.cuda.is_available()}")
+        return True
+    except ImportError as e:
+        print(f"Environment validation failed: {e}")
+        return False
+
+def validate_dataset(dataset_path):
+    """Validate dataset structure and contents"""
+    data_yaml = os.path.join(dataset_path, 'data.yaml')
+    
+    if not os.path.exists(data_yaml):
+        print(f"Error: data.yaml not found at {data_yaml}")
+        return False
+    
+    # Check required folders
+    required_folders = ['train/images', 'train/labels', 'valid/images', 'valid/labels']
+    for folder in required_folders:
+        folder_path = os.path.join(dataset_path, folder)
+        if not os.path.exists(folder_path):
+            print(f"Warning: {folder} not found at {folder_path}")
+    
+    # Load and display dataset info
+    try:
+        with open(data_yaml, 'r') as f:
+            data_config = yaml.safe_load(f)
+        
+        print(f"Dataset validation passed")
+        print(f"Classes: {data_config.get('names', 'Unknown')}")
+        print(f"Number of classes: {data_config.get('nc', 'Unknown')}")
+        
+        return True
+    except Exception as e:
+        print(f"Error reading data.yaml: {e}")
+        return False
+
+def count_dataset_samples(dataset_path):
+    """Count images in each split"""
+    splits = ['train', 'valid', 'test']
+    for split in splits:
+        images_path = os.path.join(dataset_path, split, 'images')
+        if os.path.exists(images_path):
+            image_count = len([f for f in os.listdir(images_path) 
+                             if f.lower().endswith(('.jpg', '.jpeg', '.png'))])
+            print(f"{split.capitalize()}: {image_count} images")
+
+def train_yolo_model(dataset_path, model_size='n', epochs=50, batch_size=16):
+    """Train YOLO model with comprehensive logging"""
+    
+    print(f"Starting YOLO training with:")
+    print(f"  Model size: YOLOv8{model_size}")
+    print(f"  Epochs: {epochs}")
+    print(f"  Batch size: {batch_size}")
+    
+    # Initialize model
+    model_name = f'yolov8{model_size}.pt'
+    model = YOLO(model_name)
+    
+    # Training configuration
+    data_yaml = os.path.join(dataset_path, 'data.yaml')
+    
+    # Train model
+    results = model.train(
+        data=data_yaml,
+        epochs=epochs,
+        imgsz=640,
+        batch=batch_size,
+        name='ntu_mdp_symbols_v25',
+        patience=10,
+        save=True,
+        plots=True,
+        device='cpu',  # Change to 'cuda' if GPU available
+        verbose=True,
+        val=True,
+        cache=False  # Disable cache to avoid memory issues
+    )
+    
+    return model, results
+
+def evaluate_model_performance(model, dataset_path):
+    """Comprehensive model evaluation"""
+    
+    print("Running model evaluation...")
+    
+    data_yaml = os.path.join(dataset_path, 'data.yaml')
+    
+    # Validation
+    metrics = model.val(
+        data=data_yaml,
+        plots=True,
+        save_json=True
+    )
+    
+    # Extract key metrics
+    results = {
+        'mAP50': float(metrics.box.map50),
+        'mAP50-95': float(metrics.box.map),
+        'Precision': float(metrics.box.mp),
+        'Recall': float(metrics.box.mr)
+    }
+    
+    print("\n=== Model Performance ===")
+    for metric, value in results.items():
+        print(f"{metric}: {value:.3f}")
+    
+    # Success criteria
+    if results['mAP50'] > 0.7:
+        print("SUCCESS: Target mAP50 > 0.7 achieved!")
+    elif results['mAP50'] > 0.5:
+        print("GOOD: mAP50 > 0.5 achieved. Consider more training.")
+    else:
+        print("NEEDS IMPROVEMENT: Consider longer training or larger model.")
+    
+    return results
+
+def test_model_inference(model, test_image_path=None):
+    """Test model on a sample image"""
+    
+    if test_image_path and os.path.exists(test_image_path):
+        results = model(test_image_path)
+        print(f"Inference test completed on {test_image_path}")
+        return results
+    else:
+        print("No test image provided for inference test")
+        return None
+
+def create_training_summary(results, model_performance, dataset_path):
+    """Create a comprehensive training summary"""
+    
+    summary = f"""
+=== NTU MDP Week 3 - YOLO Training Summary ===
+
+Dataset: {dataset_path}
+Training completed: {results.save_dir}
+
+Performance Metrics:
+- mAP50: {model_performance['mAP50']:.3f}
+- mAP50-95: {model_performance['mAP50-95']:.3f}  
+- Precision: {model_performance['Precision']:.3f}
+- Recall: {model_performance['Recall']:.3f}
+
+Model Files:
+- Best weights: {results.save_dir}/weights/best.pt
+- Last weights: {results.save_dir}/weights/last.pt
+- Training plots: {results.save_dir}
+
+Next Steps:
+1. Use best.pt for inference
+2. Test on validation images
+3. Deploy for symbol detection
+
+Success Criteria:
+{'✓ PASSED' if model_performance['mAP50'] > 0.7 else '✗ NEEDS IMPROVEMENT'}: mAP50 target (>0.7)
+"""
+    
+    print(summary)
+    
+    # Save summary to file
+    with open('results/training_summary.txt', 'w') as f:
+        f.write(summary)
+
+def main():
+    print("=== NTU MDP Week 3 - YOLO Object Detection v2.5 ===\n")
+    
+    # Configuration
+    DATASET_PATH = "datasets/SC2079 MDP 2024.v8i.yolov8"  # Updated to match actual folder name
+    MODEL_SIZE = 'n'  # Options: n, s, m, l, x (nano to extra-large)
+    EPOCHS = 25       # Reduced for initial testing
+    BATCH_SIZE = 8    # Reduced for CPU training
+    
+    # Create results directory
+    os.makedirs('results', exist_ok=True)
+    
+    # Step 1: Environment validation
+    print("1. Validating environment...")
+    if not validate_environment():
+        print("Environment validation failed. Please check installations.")
+        return
+    
+    # Step 2: Dataset validation
+    print(f"\n2. Validating dataset at {DATASET_PATH}...")
+    if not validate_dataset(DATASET_PATH):
+        print("Dataset validation failed. Please check dataset structure.")
+        print("\nRequired structure:")
+        print("datasets/SC2079-MDP-2024/")
+        print("├── train/images/ and train/labels/")
+        print("├── valid/images/ and valid/labels/")  
+        print("├── test/images/ and test/labels/")
+        print("└── data.yaml")
+        return
+    
+    # Step 3: Count dataset samples
+    print(f"\n3. Dataset statistics:")
+    count_dataset_samples(DATASET_PATH)
+    
+    # Step 4: Train model
+    print(f"\n4. Training YOLO model...")
+    try:
+        model, results = train_yolo_model(
+            DATASET_PATH, MODEL_SIZE, EPOCHS, BATCH_SIZE
+        )
+        print(f"Training completed successfully!")
+    except Exception as e:
+        print(f"Training failed: {e}")
+        return
+    
+    # Step 5: Evaluate performance
+    print(f"\n5. Evaluating model performance...")
+    try:
+        model_performance = evaluate_model_performance(model, DATASET_PATH)
+    except Exception as e:
+        print(f"Evaluation failed: {e}")
+        return
+    
+    # Step 6: Test inference
+    print(f"\n6. Testing model inference...")
+    test_model_inference(model)
+    
+    # Step 7: Create summary
+    print(f"\n7. Generating training summary...")
+    create_training_summary(results, model_performance, DATASET_PATH)
+    
+    print(f"\n=== Training Pipeline Complete ===")
+    print(f"Best model saved to: {results.save_dir}/weights/best.pt")
+    print(f"Use this model for symbol detection in your MDP project!")
+
+if __name__ == "__main__":
+    main()
+```
+
+---
+
+## Execution Instructions
+
+### 9. Complete Workflow
+
+**Step 1: Download Dataset**
+1. Go to your Roboflow link
+2. Download in YOLOv8 format
+3. Extract to `datasets/SC2079-MDP-2024/`
+
+**Step 2: Run Training**
+```bash
+# Activate environment
+ntu_mdp_img_rec_grp23\Scripts\activate
+
+# Navigate to project
+cd MDP_IMG_Detect_Grp23_AU
+
+# Run main training script
+python main.py
+```
+
+**Step 3: Test Your Model**
+```bash
+# Test on single image
+python scripts/inference.py
+```
+
+**Step 4: Check Results**
+- Training plots: `runs/detect/ntu_mdp_yolo/`
+- Model weights: `runs/detect/ntu_mdp_yolo/weights/best.pt`
+- Evaluation results: `results/`
+
+---
+
+## Success Criteria
+
+**Target Metrics:**
+- **mAP50**: > 0.7 (primary metric)
+- **mAP50-95**: > 0.5
+- **Precision**: > 0.8
+- **Recall**: > 0.7
+
+**Submission Requirements:**
+- Trained model weights (.pt file)
+- Training curves and validation plots
+- Inference examples on test images
+- Performance metrics summary
+
+---
+
+## Troubleshooting
+
+**Common Issues:**
+1. **Low mAP**: Increase epochs, use larger model (s/m/l), check data quality
+2. **Memory errors**: Reduce batch size, use smaller image size
+3. **Slow training**: Use GPU if available, reduce model size
+4. **No detections**: Lower confidence threshold, check class names
+
+**Performance Tips:**
+- Start with YOLOv8n for fast iteration
+- Use YOLOv8m or YOLOv8l for final submission
+- Ensure balanced dataset across all symbol classes
+- Validate on diverse lighting conditions
+
+This implementation follows the successful patterns from NTU student repositories while being adapted for your specific Week 3 requirements.
